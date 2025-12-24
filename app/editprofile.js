@@ -1,0 +1,604 @@
+import { useState, useEffect } from 'react';
+import { View, Text, TextInput, StyleSheet, ScrollView, TouchableOpacity, Alert, Dimensions } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { useRouter } from 'expo-router';
+import { Picker } from '@react-native-picker/picker';
+
+const { width, height } = Dimensions.get('window');
+
+export default function EditProfileScreen() {
+  const router = useRouter();
+  const [userData, setUserData] = useState(null);
+  const [registeredUsers, setRegisteredUsers] = useState([]);
+  const [loading, setLoading] = useState(true);
+  
+  // Form state
+  const [editName, setEditName] = useState('');
+  const [editGender, setEditGender] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editDob, setEditDob] = useState('');
+  const [editAge, setEditAge] = useState('');
+  
+  // Error states
+  const [nameError, setNameError] = useState('');
+  const [phoneError, setPhoneError] = useState('');
+  const [emailError, setEmailError] = useState('');
+
+  useEffect(() => {
+    fetchUserData();
+  }, []);
+
+  const fetchUserData = async () => {
+    try {
+      const currentUser = await AsyncStorage.getItem('currentUser');
+      if (currentUser) {
+        const user = JSON.parse(currentUser);
+        const registeredUsers = await AsyncStorage.getItem('registeredUsers');
+        if (registeredUsers) {
+          const users = JSON.parse(registeredUsers);
+          setRegisteredUsers(users);
+          const fullUserData = users.find(u => u.email === user.email || u.name === user.name);
+          if (fullUserData) {
+            setUserData(fullUserData);
+            setEditName(fullUserData.name || '');
+            setEditGender(fullUserData.gender || '');
+            setEditPhone(fullUserData.phone || '');
+            setEditEmail(fullUserData.email || '');
+            setEditDob(fullUserData.dob || '');
+            setEditAge(fullUserData.age || '');
+          } else {
+            setUserData(user);
+            setEditName(user.name || '');
+            setEditEmail(user.email || '');
+            setEditPhone(user.phone || '');
+          }
+        } else {
+          setUserData(user);
+          setEditName(user.name || '');
+          setEditEmail(user.email || '');
+          setEditPhone(user.phone || '');
+          setRegisteredUsers([]);
+        }
+      } else {
+        Alert.alert('Error', 'No user data found. Please login again.');
+        router.replace('/');
+      }
+    } catch (error) {
+      console.error('Error fetching user data:', error);
+      Alert.alert('Error', 'Failed to load profile data.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const validateName = (text) => {
+    const trimmed = (text || '').trim();
+    if (!trimmed) {
+      setNameError('Name is required');
+      return;
+    }
+    setNameError(isNameDuplicate(trimmed) ? 'This username is already registered.' : '');
+  };
+
+  const handleNameChange = (text) => {
+    setEditName(text);
+    validateName(text);
+  };
+
+  const validatePhone = (digits) => {
+    if (!digits) {
+      setPhoneError('');
+      return;
+    }
+    if (digits.length !== 10) {
+      setPhoneError('Phone number must be exactly 10 digits');
+      return;
+    }
+    setPhoneError(isPhoneDuplicate(digits) ? 'This phone number is already registered.' : '');
+  };
+
+  const handlePhoneChange = (text) => {
+    const digits = text.replace(/\D/g, '');
+    if (digits.length <= 10) {
+      setEditPhone(digits);
+      validatePhone(digits);
+    }
+  };
+
+  const validateEmail = (email) => {
+    if (!email) {
+      setEmailError('');
+      return;
+    }
+    const hasAt = email.includes('@');
+    const hasCom = email.endsWith('.com') || email.endsWith('.in');
+    if (!hasAt || !hasCom) {
+      setEmailError('Email must contain @ and end with .com or .in');
+      return;
+    }
+    setEmailError(isEmailDuplicate(email.trim()) ? 'This email address is already registered.' : '');
+  };
+
+  const handleEmailChange = (text) => {
+    setEditEmail(text);
+    validateEmail(text);
+  };
+
+  const handleDobChange = (text) => {
+    // Remove all non-digits
+    const digits = text.replace(/\D/g, '');
+    
+    // Format as DD-MM-YYYY
+    let formatted = '';
+    if (digits.length > 0) {
+      formatted = digits.substring(0, 2);
+      if (digits.length > 2) {
+        formatted += '-' + digits.substring(2, 4);
+      }
+      if (digits.length > 4) {
+        formatted += '-' + digits.substring(4, 8);
+      }
+    }
+    
+    setEditDob(formatted);
+    
+    // Calculate age when we have complete date (DD-MM-YYYY = 10 chars)
+    if (formatted.length === 10) {
+      const m = formatted.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+      if (m) {
+        const dd = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10) - 1;
+        const yy = parseInt(m[3], 10);
+        const d = new Date(yy, mm, dd);
+        if (!isNaN(d.getTime()) && d.getFullYear() === yy && d.getMonth() === mm && d.getDate() === dd) {
+          const today = new Date();
+          let age = today.getFullYear() - yy;
+          const hasHadBirthday = (today.getMonth() > mm) || (today.getMonth() === mm && today.getDate() >= dd);
+          if (!hasHadBirthday) age -= 1;
+          if (age >= 0 && age <= 120) {
+            setEditAge(String(age));
+          }
+        }
+      }
+    }
+  };
+
+  // Re-run validations when registered users load (ensures duplicates are caught immediately)
+  useEffect(() => {
+    if (!loading) {
+      validateName(editName);
+      validatePhone(editPhone);
+      validateEmail(editEmail);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [registeredUsers, loading]);
+
+  // Helpers to locate current user and detect duplicates
+  const findCurrentUserIndex = () => {
+    if (!userData || !registeredUsers?.length) return -1;
+    return registeredUsers.findIndex(
+      (u) => u.email === userData.email || u.name === userData.name
+    );
+  };
+
+  const isNameDuplicate = (name) => {
+    if (!name || !registeredUsers?.length) return false;
+    const me = findCurrentUserIndex();
+    return registeredUsers.some(
+      (u, i) =>
+        i !== me &&
+        u.name &&
+        name &&
+        u.name.toLowerCase() === name.toLowerCase()
+    );
+  };
+
+  const isPhoneDuplicate = (phone) => {
+    if (!phone || !registeredUsers?.length) return false;
+    const me = findCurrentUserIndex();
+    return registeredUsers.some(
+      (u, i) => i !== me && u.phone && u.phone === phone
+    );
+  };
+
+  const isEmailDuplicate = (email) => {
+    if (!email || !registeredUsers?.length) return false;
+    const me = findCurrentUserIndex();
+    return registeredUsers.some(
+      (u, i) =>
+        i !== me &&
+        u.email &&
+        email &&
+        u.email.toLowerCase() === email.toLowerCase()
+    );
+  };
+
+  const handleUpdateProfile = async () => {
+    // Guard: should already be disabled via button, but keep for safety
+    if (!editName || !editEmail || !editPhone || !editGender || !editDob) return;
+    if (nameError || phoneError || emailError) return;
+    if (editPhone.length !== 10) {
+      setPhoneError('Phone number must be exactly 10 digits');
+      return;
+    }
+
+    try {
+      const registeredUsers = await AsyncStorage.getItem('registeredUsers');
+
+      if (registeredUsers) {
+        const users = JSON.parse(registeredUsers);
+
+        // Find the currently logged-in user in the list
+        const userIndex = users.findIndex(
+          (u) => u.email === userData.email || u.name === userData.name
+        );
+
+        if (userIndex === -1) {
+          Alert.alert('Error', 'Unable to find your profile. Please login again.');
+          return;
+        }
+
+        // Double-check duplicates before saving (in case data changed)
+        const nameTaken = isNameDuplicate(editName.trim());
+        const phoneTaken = isPhoneDuplicate(editPhone);
+        const emailTaken = isEmailDuplicate(editEmail.trim());
+
+        if (nameTaken || phoneTaken || emailTaken) {
+          if (nameTaken) setNameError('This username is already registered.');
+          if (phoneTaken) setPhoneError('This phone number is already registered.');
+          if (emailTaken) setEmailError('This email address is already registered.');
+          return;
+        }
+
+        // No duplicates found → proceed to update this user's data
+        users[userIndex] = {
+          ...users[userIndex],
+          name: editName,
+          gender: editGender,
+          phone: editPhone,
+          email: editEmail,
+          dob: editDob,
+          age: editAge,
+        };
+
+        await AsyncStorage.setItem('registeredUsers', JSON.stringify(users));
+        setRegisteredUsers(users);
+
+        const updatedUser = users[userIndex];
+        await AsyncStorage.setItem('currentUser', JSON.stringify(updatedUser));
+
+        Alert.alert('Success', 'Profile updated successfully!', [
+          { text: 'OK', onPress: () => router.back() },
+        ]);
+      } else {
+        Alert.alert('Error', 'No registered users found. Please sign up again.');
+      }
+    } catch (error) {
+      console.error('Error updating profile:', error);
+      Alert.alert('Error', 'Failed to update profile. Please try again.');
+    }
+  };
+
+  const handleCancel = () => {
+    router.back();
+  };
+
+  const isSaveDisabled = Boolean(
+    loading ||
+    !editName ||
+    !editEmail ||
+    !editPhone ||
+    !editGender ||
+    !editDob ||
+    editPhone.length !== 10 ||
+    nameError ||
+    phoneError ||
+    emailError
+  );
+
+  if (loading) {
+    return (
+      <LinearGradient colors={['#f5f1e8', '#faf8f3', '#f5f1e8']} style={styles.container}>
+        <Text style={styles.loadingText}>Loading...</Text>
+      </LinearGradient>
+    );
+  }
+
+  if (!userData) {
+    return (
+      <LinearGradient colors={['#f5f1e8', '#faf8f3', '#f5f1e8']} style={styles.container}>
+        <Text style={styles.errorText}>No user data available</Text>
+      </LinearGradient>
+    );
+  }
+
+  return (
+    <LinearGradient colors={['#f5f1e8', '#faf8f3', '#f0ebe0', '#f5f1e8']} style={styles.container}>
+      {/* Soft Grid Pattern */}
+      <View style={styles.gridOverlay} pointerEvents="none">
+        {Array.from({ length: Math.ceil(height / 40) }).map((_, i) => (
+          <View key={`h-${i}`} style={[styles.gridLine, styles.gridLineHorizontal, { top: i * 40 }]} />
+        ))}
+        {Array.from({ length: Math.ceil(width / 40) }).map((_, i) => (
+          <View key={`v-${i}`} style={[styles.gridLine, styles.gridLineVertical, { left: i * 40 }]} />
+        ))}
+      </View>
+      <ScrollView contentContainerStyle={styles.scrollContent}>
+        <View style={{ height: 130 }} />
+        <View style={styles.profileCard}>
+          <View style={styles.cardHeader}>
+
+            <Text style={styles.cardTitle}>Update Profile</Text>
+          </View>
+
+          <View style={styles.editContent}>
+            <View style={styles.editRow}>
+              <View style={styles.editColumn}>
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>User Name</Text>
+                  <TextInput
+                    style={[styles.editInput, nameError && styles.inputError]}
+                    value={editName}
+                    onChangeText={handleNameChange}
+                    placeholder="Enter full name"
+                    placeholderTextColor="#999"
+                  />
+                  {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
+                </View>
+
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>Phone Number</Text>
+                  <TextInput
+                    style={[styles.editInput, phoneError && styles.inputError]}
+                    value={editPhone}
+                    onChangeText={handlePhoneChange}
+                    placeholder="10-digit number"
+                    placeholderTextColor="#999"
+                    keyboardType="phone-pad"
+                    maxLength={10}
+                  />
+                  {phoneError ? <Text style={styles.errorText}>{phoneError}</Text> : null}
+                </View>
+
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>Date of Birth</Text>
+                  <TextInput
+                    style={styles.editInput}
+                    value={editDob}
+                    onChangeText={handleDobChange}
+                    placeholder="DD-MM-YYYY"
+                    placeholderTextColor="#999"
+                    keyboardType="number-pad"
+                    maxLength={10}
+                  />
+                </View>
+              </View>
+
+              <View style={styles.editColumn}>
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>Gender</Text>
+                  <View style={styles.pickerContainer}>
+                    <Picker
+                      selectedValue={editGender}
+                      onValueChange={setEditGender}
+                      style={styles.picker}
+                    >
+                      <Picker.Item label="Select Gender" value="" />
+                      <Picker.Item label="Female" value="female" />
+                      <Picker.Item label="Male" value="male" />
+                      <Picker.Item label="Other" value="other" />
+                    </Picker>
+                  </View>
+                </View>
+
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>Email Address</Text>
+                  <TextInput
+                    style={[styles.editInput, emailError && styles.inputError]}
+                    value={editEmail}
+                    onChangeText={handleEmailChange}
+                    placeholder="example@gmail.com"
+                    placeholderTextColor="#999"
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                  />
+                  {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
+                </View>
+
+                <View style={styles.editField}>
+                  <Text style={styles.editLabel}>Age</Text>
+                  <TextInput
+                    style={[styles.editInput, styles.disabledInput]}
+                    value={editAge}
+                    editable={false}
+                    placeholder="Enter Age"
+                    placeholderTextColor="#999"
+                  />
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.buttonRow}>
+              <TouchableOpacity
+                style={[styles.updateButton, isSaveDisabled && styles.updateButtonDisabled]}
+                onPress={handleUpdateProfile}
+                disabled={isSaveDisabled}
+              >
+                <Text style={styles.updateButtonText}>Save Changes</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.cancelButton} onPress={handleCancel}>
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </ScrollView>
+    </LinearGradient>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  scrollContent: {
+    paddingTop: 56,
+    paddingHorizontal: 20,
+    paddingBottom: 40,
+  },
+  loadingText: {
+    color: '#8b7355',
+    fontSize: 18,
+    textAlign: 'center',
+    marginTop: 50,
+    fontWeight: '600',
+  },
+  errorText: {
+    color: '#d32f2f',
+    fontSize: 12,
+    marginTop: 4,
+    fontWeight: '500',
+  },
+  profileCard: {
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+    borderRadius: 20,
+    padding: 24,
+    marginBottom: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.15,
+    shadowRadius: 20,
+    elevation: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.5)',
+    backdropFilter: 'blur(10px)',
+    overflow: 'hidden',
+  },
+  cardHeader: {
+    marginBottom: 20,
+  },
+  cardTitle: {
+    color: '#2c2416',
+    fontSize: 26,
+    fontWeight: '800',
+  },
+  editContent: {
+    marginTop: 10,
+  },
+  editRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 16,
+  },
+  editColumn: {
+    flex: 1,
+  },
+  editField: {
+    marginBottom: 16,
+  },
+  editLabel: {
+    color: '#5a4a3a',
+    fontSize: 14,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  editInput: {
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(90, 74, 58, 0.2)',
+    color: '#2c2416',
+    fontSize: 15,
+  },
+  inputError: {
+    borderColor: '#d32f2f',
+    borderWidth: 1.5,
+  },
+  disabledInput: {
+    backgroundColor: 'rgba(255, 255, 255, 0.6)',
+    color: '#5a4a3a',
+  },
+  pickerContainer: {
+    backgroundColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(90, 74, 58, 0.2)',
+    overflow: 'hidden',
+  },
+  picker: {
+    height: 50,
+    color: '#2c2416',
+  },
+  buttonRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 24,
+    gap: 12,
+  },
+  updateButton: {
+    flex: 1,
+    backgroundColor: '#b89018',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    shadowColor: '#b89018',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 8,
+    elevation: 6,
+  },
+  updateButtonDisabled: {
+    backgroundColor: '#c8b88a',
+    shadowOpacity: 0.1,
+    elevation: 0,
+    opacity: 0.6,
+  },
+  updateButtonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  cancelButton: {
+    flex: 1,
+    backgroundColor: '#8b7355',
+    borderRadius: 12,
+    paddingVertical: 14,
+    alignItems: 'center',
+    shadowColor: '#8b7355',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.3,
+    shadowRadius: 8,
+    elevation: 5,
+  },
+  cancelButtonText: {
+    color: '#ffffff',
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  gridOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
+  },
+  gridLine: {
+    position: 'absolute',
+    backgroundColor: 'rgba(184, 144, 24, 0.08)',
+  },
+  gridLineHorizontal: {
+    width: '100%',
+    height: 1,
+  },
+  gridLineVertical: {
+    height: '100%',
+    width: 1,
+  },
+});
+
+
