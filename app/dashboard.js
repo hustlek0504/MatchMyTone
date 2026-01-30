@@ -1,22 +1,126 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView, Dimensions } from 'react-native';
-import { useRouter } from 'expo-router';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { quizAPI } from '../src/api';
+import { useCallback } from 'react';
 
 const { width, height } = Dimensions.get('window');
 
 export default function DashboardScreen() {
   const router = useRouter();
   const [resultsExpanded, setResultsExpanded] = useState(false);
+  const [quizResults, setQuizResults] = useState({
+    skincare: null,
+    body_shape: null,
+    face_shape: null,
+    color_analysis: null
+  });
+  const [quizData, setQuizData] = useState({
+    skincare: null,
+    body_shape: null,
+    face_shape: null,
+  });
+  const [loading, setLoading] = useState(true);
+  const [errorMessages, setErrorMessages] = useState({
+    skincare: '',
+    body_shape: '',
+    face_shape: '',
+    color_analysis: ''
+  });
+
+  useEffect(() => {
+    fetchQuizResults();
+  }, []);
+
+  // Refresh results when screen comes into focus (after taking a quiz)
+  useFocusEffect(
+    useCallback(() => {
+      fetchQuizResults();
+    }, [])
+  );
+
+  const fetchQuizResults = async () => {
+    try {
+      setLoading(true);
+      const response = await quizAPI.getAllResults();
+      if (response && response.results) {
+        setQuizResults({
+          skincare: response.results.skincare?.result || null,
+          body_shape: response.results.body_shape?.result || null,
+          face_shape: response.results.face_shape?.result || null,
+          color_analysis: null // Color analysis not implemented yet
+        });
+        // Store full data including answers for navigation
+        setQuizData({
+          skincare: response.results.skincare || null,
+          body_shape: response.results.body_shape || null,
+          face_shape: response.results.face_shape || null,
+        });
+      }
+    } catch (error) {
+      console.error('Error fetching quiz results:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const handleResultsClick = () => {
     setResultsExpanded(!resultsExpanded);
   };
 
-  const handleSkincareResult = () => {
-    router.push('/SkincareAnalysis/result');
+  const handleSeeResults = (quizType) => {
+    // Clear previous error for this quiz type
+    setErrorMessages(prev => ({ ...prev, [quizType]: '' }));
+
+    // Check if quiz result exists
+    let hasResult = false;
+    let route = '';
+    let answers = null;
+
+    switch(quizType) {
+      case 'skincare':
+        hasResult = quizResults.skincare !== null;
+        route = '/SkincareAnalysis/result';
+        answers = quizData.skincare?.answers || null;
+        break;
+      case 'body_shape':
+        hasResult = quizResults.body_shape !== null;
+        route = '/BodyShapeQuizNew/result';
+        answers = quizData.body_shape?.answers || null;
+        break;
+      case 'face_shape':
+        hasResult = quizResults.face_shape !== null;
+        route = '/FaceShapeNew/result';
+        answers = quizData.face_shape?.answers || null;
+        break;
+      case 'color_analysis':
+        hasResult = false; // Not implemented yet
+        route = '';
+        break;
+    }
+
+    if (!hasResult) {
+      setErrorMessages(prev => ({ ...prev, [quizType]: 'Take the quiz first' }));
+      return;
+    }
+
+    // Navigate to result screen with answers
+    if (route && answers) {
+      console.log(`Navigating to ${route} with answers:`, answers);
+      router.push({
+        pathname: route,
+        params: { answers: JSON.stringify(answers) }
+      });
+    } else if (route) {
+      // Fallback: navigate without answers (result screen should handle this)
+      console.log(`Navigating to ${route} without answers`);
+      router.push(route);
+    } else {
+      console.error('No route or answers found for quiz type:', quizType);
+    }
   };
 
   const handleBack = () => {
@@ -74,49 +178,83 @@ export default function DashboardScreen() {
                 {/* Sub-options that appear when Results is expanded */}
                 {resultsExpanded && (
                   <View style={styles.subOptionsContainer}>
-                    <TouchableOpacity 
-                      style={styles.subOption}
-                      onPress={() => alert('Color Analysis Result coming soon!')}
-                      activeOpacity={0.6}
-                    >
-                      <View style={styles.subOptionContent}>
-                        <View style={styles.bulletPoint} />
-                        <Text style={styles.subOptionText}>Color Analysis Result</Text>
+                    {/* Color Analysis */}
+                    <View style={styles.resultItem}>
+                      <View style={styles.resultRow}>
+                        <Text style={styles.resultLabel}>Color Analysis:</Text>
+                        <Text style={styles.resultValue}>-</Text>
                       </View>
-                    </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.seeResultsButton}
+                        onPress={() => handleSeeResults('color_analysis')}
+                        activeOpacity={0.6}
+                      >
+                        <Text style={styles.seeResultsButtonText}>See Results</Text>
+                      </TouchableOpacity>
+                      {errorMessages.color_analysis ? (
+                        <Text style={styles.errorText}>{errorMessages.color_analysis}</Text>
+                      ) : null}
+                    </View>
 
-                    <TouchableOpacity 
-                      style={styles.subOption}
-                      onPress={handleSkincareResult}
-                      activeOpacity={0.6}
-                    >
-                      <View style={styles.subOptionContent}>
-                        <View style={styles.bulletPoint} />
-                        <Text style={styles.subOptionText}>Skincare Analysis Result</Text>
+                    {/* Skincare Analysis */}
+                    <View style={styles.resultItem}>
+                      <View style={styles.resultRow}>
+                        <Text style={styles.resultLabel}>Skincare Analysis:</Text>
+                        <Text style={styles.resultValue}>
+                          {loading ? 'Loading...' : (quizResults.skincare || '-')}
+                        </Text>
                       </View>
-                    </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.seeResultsButton}
+                        onPress={() => handleSeeResults('skincare')}
+                        activeOpacity={0.6}
+                      >
+                        <Text style={styles.seeResultsButtonText}>See Results</Text>
+                      </TouchableOpacity>
+                      {errorMessages.skincare ? (
+                        <Text style={styles.errorText}>{errorMessages.skincare}</Text>
+                      ) : null}
+                    </View>
 
-                    <TouchableOpacity 
-                      style={styles.subOption}
-                      onPress={() => alert('Body Analysis Result coming soon!')}
-                      activeOpacity={0.6}
-                    >
-                      <View style={styles.subOptionContent}>
-                        <View style={styles.bulletPoint} />
-                        <Text style={styles.subOptionText}>Body Analysis Result</Text>
+                    {/* Body Analysis */}
+                    <View style={styles.resultItem}>
+                      <View style={styles.resultRow}>
+                        <Text style={styles.resultLabel}>Body Analysis:</Text>
+                        <Text style={styles.resultValue}>
+                          {loading ? 'Loading...' : (quizResults.body_shape || '-')}
+                        </Text>
                       </View>
-                    </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.seeResultsButton}
+                        onPress={() => handleSeeResults('body_shape')}
+                        activeOpacity={0.6}
+                      >
+                        <Text style={styles.seeResultsButtonText}>See Results</Text>
+                      </TouchableOpacity>
+                      {errorMessages.body_shape ? (
+                        <Text style={styles.errorText}>{errorMessages.body_shape}</Text>
+                      ) : null}
+                    </View>
 
-                    <TouchableOpacity 
-                      style={styles.subOption}
-                      onPress={() => router.push('/FaceAnalysis/result')}
-                      activeOpacity={0.6}
-                    >
-                      <View style={styles.subOptionContent}>
-                        <View style={styles.bulletPoint} />
-                        <Text style={styles.subOptionText}>Face Analysis Result</Text>
+                    {/* Face Analysis */}
+                    <View style={styles.resultItem}>
+                      <View style={styles.resultRow}>
+                        <Text style={styles.resultLabel}>Face Analysis:</Text>
+                        <Text style={styles.resultValue}>
+                          {loading ? 'Loading...' : (quizResults.face_shape || '-')}
+                        </Text>
                       </View>
-                    </TouchableOpacity>
+                      <TouchableOpacity 
+                        style={styles.seeResultsButton}
+                        onPress={() => handleSeeResults('face_shape')}
+                        activeOpacity={0.6}
+                      >
+                        <Text style={styles.seeResultsButtonText}>See Results</Text>
+                      </TouchableOpacity>
+                      {errorMessages.face_shape ? (
+                        <Text style={styles.errorText}>{errorMessages.face_shape}</Text>
+                      ) : null}
+                    </View>
                   </View>
                 )}
               </View>
@@ -209,29 +347,47 @@ const styles = StyleSheet.create({
   subOptionsContainer: {
     marginTop: 8,
     marginLeft: 24,
-    gap: 4,
+    gap: 16,
     paddingVertical: 8,
   },
-  subOption: {
-    paddingVertical: 12,
-    paddingHorizontal: 4,
+  resultItem: {
+    marginBottom: 12,
   },
-  subOptionContent: {
+  resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    marginBottom: 8,
   },
-  bulletPoint: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#b89018',
-    marginRight: 16,
-  },
-  subOptionText: {
+  resultLabel: {
     color: '#5a4a3a',
     fontSize: 18,
     fontWeight: '500',
     letterSpacing: 0.2,
+    marginRight: 8,
+  },
+  resultValue: {
+    color: '#2C2C2C',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  seeResultsButton: {
+    backgroundColor: '#b89018',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+    marginTop: 4,
+  },
+  seeResultsButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  errorText: {
+    color: '#ff0000',
+    fontSize: 14,
+    marginTop: 4,
+    fontWeight: '500',
   },
   gridOverlay: {
     position: 'absolute',

@@ -21,10 +21,12 @@ export default function EditProfileScreen() {
   const [editDob, setEditDob] = useState('');
   const [editAge, setEditAge] = useState('');
   
-  // Error states
-  const [nameError, setNameError] = useState('');
+  // Error states (username validation removed since it cannot be changed)
   const [phoneError, setPhoneError] = useState('');
   const [emailError, setEmailError] = useState('');
+  const [genderError, setGenderError] = useState('');
+  const [dobError, setDobError] = useState('');
+  const [ageError, setAgeError] = useState('');
 
   useEffect(() => {
     fetchUserData();
@@ -73,29 +75,16 @@ export default function EditProfileScreen() {
     }
   };
 
-  const validateName = (text) => {
-    const trimmed = (text || '').trim();
-    if (!trimmed) {
-      setNameError('Name is required');
-      return;
-    }
-    setNameError(isNameDuplicate(trimmed) ? 'This username is already registered.' : '');
-  };
-
-  const handleNameChange = (text) => {
-    setEditName(text);
-    validateName(text);
-  };
-
   const validatePhone = (digits) => {
     if (!digits) {
-      setPhoneError('');
+      setPhoneError('Phone number is required');
       return;
     }
     if (digits.length !== 10) {
       setPhoneError('Phone number must be exactly 10 digits');
       return;
     }
+    // Check for duplicate only if field is valid length
     setPhoneError(isPhoneDuplicate(digits) ? 'This phone number is already registered.' : '');
   };
 
@@ -103,27 +92,43 @@ export default function EditProfileScreen() {
     const digits = text.replace(/\D/g, '');
     if (digits.length <= 10) {
       setEditPhone(digits);
+      // Validate immediately as user types
       validatePhone(digits);
     }
   };
 
   const validateEmail = (email) => {
     if (!email) {
-      setEmailError('');
+      setEmailError('Email address is required');
       return;
     }
-    const hasAt = email.includes('@');
-    const hasCom = email.endsWith('.com') || email.endsWith('.in');
+    const trimmed = email.trim();
+    const hasAt = trimmed.includes('@');
+    const hasCom = trimmed.endsWith('.com') || trimmed.endsWith('.in');
     if (!hasAt || !hasCom) {
       setEmailError('Email must contain @ and end with .com or .in');
       return;
     }
-    setEmailError(isEmailDuplicate(email.trim()) ? 'This email address is already registered.' : '');
+    // Check for duplicate only if email format is valid
+    setEmailError(isEmailDuplicate(trimmed) ? 'This email address is already registered.' : '');
   };
 
   const handleEmailChange = (text) => {
     setEditEmail(text);
+    // Validate immediately as user types
     validateEmail(text);
+  };
+
+  const validateDob = (dob) => {
+    if (!dob || dob.trim() === '') {
+      setDobError('Date of birth is required');
+      return;
+    }
+    if (dob.length !== 10) {
+      setDobError('Date of birth is required');
+      return;
+    }
+    setDobError('');
   };
 
   const handleDobChange = (text) => {
@@ -143,6 +148,8 @@ export default function EditProfileScreen() {
     }
     
     setEditDob(formatted);
+    // Validate immediately
+    validateDob(formatted);
     
     // Calculate age when we have complete date (DD-MM-YYYY = 10 chars)
     if (formatted.length === 10) {
@@ -165,33 +172,37 @@ export default function EditProfileScreen() {
     }
   };
 
-  // Re-run validations when registered users load (ensures duplicates are caught immediately)
+  const handleGenderChange = (value) => {
+    setEditGender(value);
+    // Validate immediately
+    if (!value || value === '') {
+      setGenderError('Gender is required');
+    } else {
+      setGenderError('');
+    }
+  };
+
+  // Re-run validations when registered users load or component mounts (ensures duplicates are caught immediately)
+  // Note: username validation is skipped since it cannot be changed
   useEffect(() => {
-    if (!loading) {
-      validateName(editName);
+    if (!loading && userData) {
       validatePhone(editPhone);
       validateEmail(editEmail);
+      validateDob(editDob);
+      if (!editGender || editGender === '') {
+        setGenderError('Gender is required');
+      } else {
+        setGenderError('');
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registeredUsers, loading]);
+  }, [registeredUsers, loading, userData]);
 
   // Helpers to locate current user and detect duplicates
   const findCurrentUserIndex = () => {
     if (!userData || !registeredUsers?.length) return -1;
     return registeredUsers.findIndex(
       (u) => u.email === userData.email || u.name === userData.name
-    );
-  };
-
-  const isNameDuplicate = (name) => {
-    if (!name || !registeredUsers?.length) return false;
-    const me = findCurrentUserIndex();
-    return registeredUsers.some(
-      (u, i) =>
-        i !== me &&
-        u.name &&
-        name &&
-        u.name.toLowerCase() === name.toLowerCase()
     );
   };
 
@@ -217,8 +228,8 @@ export default function EditProfileScreen() {
 
   const handleUpdateProfile = async () => {
     // Guard: should already be disabled via button, but keep for safety
-    if (!editName || !editEmail || !editPhone || !editGender || !editDob) return;
-    if (nameError || phoneError || emailError) return;
+    if (!editEmail || !editPhone || !editGender || !editDob) return;
+    if (phoneError || emailError) return;
     if (editPhone.length !== 10) {
       setPhoneError('Phone number must be exactly 10 digits');
       return;
@@ -241,21 +252,21 @@ export default function EditProfileScreen() {
         }
 
         // Double-check duplicates before saving (in case data changed)
-        const nameTaken = isNameDuplicate(editName.trim());
+        // Note: username is not checked since it cannot be changed
         const phoneTaken = isPhoneDuplicate(editPhone);
         const emailTaken = isEmailDuplicate(editEmail.trim());
 
-        if (nameTaken || phoneTaken || emailTaken) {
-          if (nameTaken) setNameError('This username is already registered.');
+        if (phoneTaken || emailTaken) {
           if (phoneTaken) setPhoneError('This phone number is already registered.');
           if (emailTaken) setEmailError('This email address is already registered.');
           return;
         }
 
         // No duplicates found → proceed to update this user's data
+        // Keep original username - it cannot be changed
         users[userIndex] = {
           ...users[userIndex],
-          name: editName,
+          name: userData.name, // Keep original username
           gender: editGender,
           phone: editPhone,
           email: editEmail,
@@ -287,15 +298,15 @@ export default function EditProfileScreen() {
 
   const isSaveDisabled = Boolean(
     loading ||
-    !editName ||
     !editEmail ||
     !editPhone ||
     !editGender ||
     !editDob ||
     editPhone.length !== 10 ||
-    nameError ||
     phoneError ||
-    emailError
+    emailError ||
+    genderError ||
+    dobError
   );
 
   if (loading) {
@@ -339,13 +350,12 @@ export default function EditProfileScreen() {
                 <View style={styles.editField}>
                   <Text style={styles.editLabel}>User Name</Text>
                   <TextInput
-                    style={[styles.editInput, nameError && styles.inputError]}
+                    style={[styles.editInput, styles.disabledInput]}
                     value={editName}
-                    onChangeText={handleNameChange}
+                    editable={false}
                     placeholder="Enter full name"
                     placeholderTextColor="#999"
                   />
-                  {nameError ? <Text style={styles.errorText}>{nameError}</Text> : null}
                 </View>
 
                 <View style={styles.editField}>
@@ -365,7 +375,7 @@ export default function EditProfileScreen() {
                 <View style={styles.editField}>
                   <Text style={styles.editLabel}>Date of Birth</Text>
                   <TextInput
-                    style={styles.editInput}
+                    style={[styles.editInput, dobError && styles.inputError]}
                     value={editDob}
                     onChangeText={handleDobChange}
                     placeholder="DD-MM-YYYY"
@@ -373,16 +383,17 @@ export default function EditProfileScreen() {
                     keyboardType="number-pad"
                     maxLength={10}
                   />
+                  {dobError ? <Text style={styles.errorText}>{dobError}</Text> : null}
                 </View>
               </View>
 
               <View style={styles.editColumn}>
                 <View style={styles.editField}>
                   <Text style={styles.editLabel}>Gender</Text>
-                  <View style={styles.pickerContainer}>
+                  <View style={[styles.pickerContainer, genderError && styles.inputError]}>
                     <Picker
                       selectedValue={editGender}
-                      onValueChange={setEditGender}
+                      onValueChange={handleGenderChange}
                       style={styles.picker}
                     >
                       <Picker.Item label="Select Gender" value="" />
@@ -391,6 +402,7 @@ export default function EditProfileScreen() {
                       <Picker.Item label="Other" value="other" />
                     </Picker>
                   </View>
+                  {genderError ? <Text style={styles.errorText}>{genderError}</Text> : null}
                 </View>
 
                 <View style={styles.editField}>
@@ -555,7 +567,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#c8b88a',
     shadowOpacity: 0.1,
     elevation: 0,
-    opacity: 0.6,
+    opacity: 0.5,
   },
   updateButtonText: {
     color: '#ffffff',
@@ -600,5 +612,4 @@ const styles = StyleSheet.create({
     width: 1,
   },
 });
-
 

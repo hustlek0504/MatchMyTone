@@ -5,6 +5,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
+import { authAPI } from '../src/api';
 
 const { width, height } = Dimensions.get('window');
 
@@ -164,6 +165,7 @@ export default function MainScreen() {
   const [rPhoneError, setRPhoneError] = useState('');
   const [rEmail, setREmail] = useState('');
   const [rEmailError, setREmailError] = useState('');
+  const [rDobError, setRDobError] = useState('');
   const [rAge, setRAge] = useState('');
   const [rPassword, setRPassword] = useState('');
   const [rConfirm, setRConfirm] = useState('');
@@ -175,6 +177,7 @@ export default function MainScreen() {
   const [lName, setLName] = useState('');
   const [lPassword, setLPassword] = useState('');
   const [lError, setLError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [showLoginPassword, setShowLoginPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   
@@ -201,12 +204,13 @@ export default function MainScreen() {
   })();
 
   const onRegister = async () => {
+    console.log('Register button pressed');
     setRError('');
     if (!rName || !rGender || !rPhone || !rEmail || !rDob || !rAge || !rPassword || !rConfirm) {
       setRError('Please fill all fields');
       return;
     }
-    if (rNameError || rPhoneError || rEmailError) {
+    if (rNameError || rPhoneError || rEmailError || rDobError) {
       setRError('Please fix the validation errors');
       return;
     }
@@ -219,64 +223,132 @@ export default function MainScreen() {
       setRError('Passwords do not match');
       return;
     }
-    // Check if username, mobile number, or email already exists
+    
     try {
-      const existingUsers = await AsyncStorage.getItem('registeredUsers');
-      if (existingUsers) {
-        const users = JSON.parse(existingUsers);
-        const usernameExists = users.find((u) => u.name.toLowerCase() === rName.toLowerCase());
-        if (usernameExists) {
-          setRError('Username already exists');
-          return;
+      console.log('Attempting registration...');
+      const response = await authAPI.register({
+        name: rName,
+        email: rEmail,
+        phone: rPhone,
+        password: rPassword,
+        gender: rGender,
+        dob: rDob,
+        age: rAge
+      });
+      
+      console.log('Registration response received:', JSON.stringify(response, null, 2));
+      
+      // Check if registration was successful - be more flexible with response structure
+      if (response) {
+        const user = response.user || response;
+        const token = user?.token || response.token;
+        
+        if (token || user) {
+          console.log('Registration successful, showing login modal...');
+          // Clear form
+          setRName(''); setRNameError(''); setRGender(''); setRPhone(''); setRPhoneError(''); 
+          setREmail(''); setREmailError(''); setRDob(''); setRAge(''); 
+          setRPassword(''); setRConfirm(''); setRError('');
+          // Close register modal and show login modal
+          setShowRegister(false);
+          setShowLogin(true);
+          console.log('Register modal closed, login modal opened');
+        } else {
+          console.warn('Registration response missing token/user:', response);
+          // Still show login modal even if token is missing
+          setRName(''); setRNameError(''); setRGender(''); setRPhone(''); setRPhoneError(''); 
+          setREmail(''); setREmailError(''); setRDob(''); setRAge(''); 
+          setRPassword(''); setRConfirm(''); setRError('');
+          setShowRegister(false);
+          setShowLogin(true);
+          console.log('Register modal closed, login modal opened (no token)');
         }
-        const phoneExists = users.find((u) => u.phone && u.phone === rPhone);
-        if (phoneExists) {
-          setRError('Mobile number already exists');
-          return;
-        }
-        const emailExists = users.find((u) => u.email.toLowerCase() === rEmail.toLowerCase());
-        if (emailExists) {
-          setRError('Email already exists');
-          return;
-        }
+      } else {
+        console.warn('Empty registration response');
+        setRError('Registration completed. Please login.');
+        setShowRegister(false);
+        setShowLogin(true);
       }
     } catch (error) {
-      console.error('Error checking user data:', error);
+      console.error('Registration error:', error);
+      console.error('Error details:', error.message, error.stack);
+      setRError(error.message || 'Registration failed. Please try again.');
     }
-    const user = { name: rName, email: rEmail, phone: rPhone, password: rPassword, gender: rGender, dob: rDob, age: rAge };
-    // Store in registeredUsers array
-    try {
-      const existingUsers = await AsyncStorage.getItem('registeredUsers');
-      let users = existingUsers ? JSON.parse(existingUsers) : [];
-      users.push(user);
-      await AsyncStorage.setItem('registeredUsers', JSON.stringify(users));
-      await AsyncStorage.setItem('currentUser', JSON.stringify(user));
-    } catch (error) {
-      console.error('Error saving user:', error);
-    }
-    setShowRegister(false);
-    setShowLogin(true);
   };
 
   const onLogin = async () => {
+    if (isLoggingIn) return; // Prevent double submission
+    
     setLError('');
+    if (!lName || !lPassword) {
+      setLError('Please enter username and password');
+        return;
+      }
+    
+    setIsLoggingIn(true);
     try {
-      const saved = await AsyncStorage.getItem('registeredUsers');
-      if (!saved) {
-        setLError('No registered user. Please register first.');
-        return;
+      console.log('Attempting login...');
+      const response = await authAPI.login(lName, lPassword);
+      console.log('Login response received:', JSON.stringify(response, null, 2));
+      
+      // Check if login was successful - be more flexible with response structure
+      if (response) {
+        const user = response.user || response;
+        const token = user?.token || response.token;
+        
+        if (token || user) {
+          console.log('Login successful, token stored, navigating to home...');
+          // Clear form
+          setLName('');
+          setLPassword('');
+          setLError('');
+          // Close modal first
+          setIsLoggingIn(false);
+          setShowLogin(false);
+          console.log('Login modal closed, navigating to home...');
+          
+          // Verify token was stored before navigating
+          const storedToken = await AsyncStorage.getItem('authToken');
+          if (storedToken) {
+            console.log('Token verified in storage, navigating to home...');
+          } else {
+            console.warn('Token not found in storage, but proceeding with navigation');
+          }
+          
+          // Small delay to ensure modal is closed before navigation
+          setTimeout(() => {
+            try {
+              console.log('Navigating to /home');
+              router.replace('/home');
+            } catch (navError) {
+              console.error('Navigation error:', navError);
+              // Try push as fallback
+              try {
+                console.log('Trying router.push as fallback');
+                router.push('/home');
+              } catch (pushError) {
+                console.error('Push navigation also failed:', pushError);
+                setLError('Login successful but navigation failed. Please restart the app.');
+              }
+            }
+          }, 150);
+        } else {
+          console.warn('Login response missing token/user:', response);
+          setIsLoggingIn(false);
+          setLError('Login failed. Please check your credentials and try again.');
+        }
+      } else {
+        console.warn('Empty login response');
+        setIsLoggingIn(false);
+        setLError('Login failed. Please check your credentials and try again.');
       }
-      const users = JSON.parse(saved);
-      const user = users.find((u) => u.name.toLowerCase() === lName.toLowerCase());
-      if (!user || user.password !== lPassword) {
-        setLError('Invalid credentials');
-        return;
-      }
-      await AsyncStorage.setItem('currentUser', JSON.stringify(user));
-      // success → go to home.js (home screen)
-      router.replace('/home');
     } catch (error) {
-      setLError('Error logging in. Please try again.');
+      // Only log unexpected errors, not expected authentication failures
+      if (!error.message || (!error.message.includes('Invalid credentials') && !error.message.includes('credentials'))) {
+        console.log('Login error:', error.message);
+      }
+      setIsLoggingIn(false);
+      setLError(error.message || 'Invalid credentials. Please check your username and password.');
     }
   };
 
@@ -454,8 +526,9 @@ export default function MainScreen() {
 
       {/* Register Modal */}
       <Modal transparent visible={showRegister} animationType="slide" onRequestClose={() => setShowRegister(false)}>
-        <Pressable style={styles.overlay} onPress={(e) => { if (e.target === e.currentTarget) setShowRegister(false); }}>
-          <View style={styles.modal}>
+        <View style={styles.overlay} pointerEvents="box-none">
+          <Pressable style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0 }} onPress={() => setShowRegister(false)} />
+          <View style={styles.modal} pointerEvents="auto">
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Registration</Text>
               <TouchableOpacity onPress={() => setShowRegister(false)}><Text style={styles.close}>×</Text></TouchableOpacity>
@@ -581,6 +654,7 @@ export default function MainScreen() {
                       }
                       
                       setRDob(formatted);
+                      setRDobError(''); // Clear error when typing
                       
                       // Calculate age when we have complete date (DD-MM-YYYY = 10 chars)
                       if (formatted.length === 10) {
@@ -590,16 +664,36 @@ export default function MainScreen() {
                           const mm = parseInt(m[2], 10) - 1;
                           const yy = parseInt(m[3], 10);
                           const d = new Date(yy, mm, dd);
+                          const today = new Date();
+                          today.setHours(0, 0, 0, 0);
+                          const dateToCheck = new Date(yy, mm, dd);
+                          dateToCheck.setHours(0, 0, 0, 0);
+                          
                           if (!isNaN(d.getTime()) && d.getFullYear() === yy && d.getMonth() === mm && d.getDate() === dd) {
-                            const today = new Date();
+                            // Check if date is in the future
+                            if (dateToCheck > today) {
+                              setRDobError('Date of birth cannot be in the future');
+                              setRAge('');
+                              return;
+                            }
+                            
+                            // Calculate age
                             let age = today.getFullYear() - yy;
                             const hasHadBirthday = (today.getMonth() > mm) || (today.getMonth() === mm && today.getDate() >= dd);
                             if (!hasHadBirthday) age -= 1;
+                            
                             if (age >= 0 && age <= 120) {
                               setRAge(String(age));
+                              setRDobError('');
                               // Update picker date for calendar
                               setPickerDate(d);
+                            } else {
+                              setRDobError('Please enter a valid date of birth');
+                              setRAge('');
                             }
+                          } else {
+                            setRDobError('Please enter a valid date');
+                            setRAge('');
                           }
                         }
                       }
@@ -631,6 +725,7 @@ export default function MainScreen() {
                     <Text style={styles.calendarIcon}>📅</Text>
                   </TouchableOpacity>
                 </View>
+                {rDobError ? <Text style={styles.fieldError}>{rDobError}</Text> : null}
                 {dobOpen && (
                   <DateTimePicker
                     mode="date"
@@ -645,17 +740,40 @@ export default function MainScreen() {
                         return;
                       }
                       if (selectedDate) {
+                        const today = new Date();
+                        today.setHours(0, 0, 0, 0);
+                        const selectedDateCheck = new Date(selectedDate);
+                        selectedDateCheck.setHours(0, 0, 0, 0);
+                        
+                        // Check if date is in the future
+                        if (selectedDateCheck > today) {
+                          setRDobError('Date of birth cannot be in the future');
+                          setRAge('');
+                          if (Platform.OS === 'android') {
+                            setDobOpen(false);
+                          }
+                          return;
+                        }
+                        
                         setPickerDate(selectedDate);
                         const dd = String(selectedDate.getDate()).padStart(2, '0');
                         const mm = String(selectedDate.getMonth() + 1).padStart(2, '0');
                         const yy = selectedDate.getFullYear();
                         const formatted = `${dd}-${mm}-${yy}`;
                         setRDob(formatted);
-                        const today = new Date();
+                        setRDobError('');
+                        
                         let age = today.getFullYear() - yy;
                         const hasHadBirthday = (today.getMonth() > selectedDate.getMonth()) || (today.getMonth() === selectedDate.getMonth() && today.getDate() >= selectedDate.getDate());
                         if (!hasHadBirthday) age -= 1;
-                        setRAge(String(age));
+                        
+                        if (age >= 0 && age <= 120) {
+                          setRAge(String(age));
+                        } else {
+                          setRDobError('Please enter a valid date of birth');
+                          setRAge('');
+                        }
+                        
                         if (Platform.OS === 'ios') {
                           setDobOpen(false);
                         }
@@ -663,6 +781,11 @@ export default function MainScreen() {
                     }}
                     maximumDate={new Date()}
                     minimumDate={new Date(1900, 0, 1)}
+                    onError={(error) => {
+                      if (error) {
+                        setRDobError('Please select a valid date');
+                      }
+                    }}
                   />
                 )}
               </View>
@@ -719,7 +842,13 @@ export default function MainScreen() {
               </View>
               {!!rError && <Text style={styles.error}>{rError}</Text>}
               <View style={styles.actionsRow}>
-                <TouchableOpacity style={[styles.btn, styles.primary]} onPress={onRegister}><Text style={[styles.btnText, styles.primaryText]}>Register</Text></TouchableOpacity>
+                <TouchableOpacity 
+                  style={[styles.btn, styles.primary]} 
+                  onPress={onRegister}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.btnText, styles.primaryText]}>Register</Text>
+                </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.btn, styles.neutral]}
                   onPress={() => {
@@ -732,13 +861,14 @@ export default function MainScreen() {
               <Text style={styles.footerNote}>Already have an account? <Text onPress={() => { setShowRegister(false); setShowLogin(true); }} style={styles.link}>Login</Text></Text>
         </ScrollView>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       {/* Login Modal */}
-      <Modal transparent visible={showLogin} animationType="slide" onRequestClose={() => setShowLogin(false)}>
-        <Pressable style={styles.overlay} onPress={(e) => { if (e.target === e.currentTarget) setShowLogin(false); }}>
-            <View style={styles.modal}>
+      <Modal transparent visible={showLogin} animationType="fade" onRequestClose={() => setShowLogin(false)}>
+        <View style={styles.overlay}>
+          <Pressable style={styles.overlayPressable} onPress={() => setShowLogin(false)} />
+          <View style={styles.modal} pointerEvents="auto">
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Login</Text>
               <TouchableOpacity onPress={() => setShowLogin(false)}><Text style={styles.close}>×</Text></TouchableOpacity>
@@ -761,19 +891,25 @@ export default function MainScreen() {
               </View>
             </View>
             {!!lError && <Text style={styles.error}>{lError}</Text>}
-            <TouchableOpacity style={[styles.btn, styles.primary, styles.loginButton]} onPress={onLogin}>
-              <Text style={[styles.btnText, styles.primaryText]}>Login</Text>
+            <TouchableOpacity 
+              style={[styles.btn, styles.primary, styles.loginButton, isLoggingIn && { opacity: 0.7 }]} 
+              onPress={onLogin}
+              activeOpacity={0.8}
+              disabled={isLoggingIn}
+            >
+              <Text style={[styles.btnText, styles.primaryText]}>{isLoggingIn ? 'Logging in...' : 'Login'}</Text>
             </TouchableOpacity>
             <Text style={styles.footerNote}>Don't have an account? <Text onPress={() => { setShowLogin(false); setShowRegister(true); }} style={styles.link}>Register</Text></Text>
             <Text style={[styles.footerNote, { marginTop: 8 }]}><Text onPress={() => { setShowLogin(false); setShowForgot(true); }} style={styles.link}>Forgot Password?</Text></Text>
           </View>
-        </Pressable>
+        </View>
       </Modal>
 
       {/* Forgot Password Modal */}
       <Modal transparent visible={showForgot} animationType="fade" onRequestClose={() => setShowForgot(false)}>
-        <Pressable style={styles.overlay} onPress={(e) => { if (e.target === e.currentTarget) setShowForgot(false); }}>
-          <View style={styles.modal}>
+        <View style={styles.overlay} pointerEvents="box-none">
+          <Pressable style={{ flex: 1, width: '100%', height: '100%' }} onPress={() => setShowForgot(false)} />
+          <View style={styles.modal} pointerEvents="auto">
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>Forgot Password</Text>
               <TouchableOpacity onPress={() => { setShowForgot(false); setForgotEmail(''); setForgotNewPassword(''); setForgotError(''); setForgotSuccess(''); }}><Text style={styles.close}>×</Text></TouchableOpacity>
@@ -812,7 +948,7 @@ export default function MainScreen() {
             </TouchableOpacity>
             <Text style={styles.footerNote}><Text onPress={() => { setShowForgot(false); setForgotEmail(''); setForgotNewPassword(''); setForgotError(''); setForgotSuccess(''); setShowLogin(true); }} style={styles.link}>Back to Login</Text></Text>
             </View>
-          </Pressable>
+        </View>
         </Modal>
     </LinearGradient>
   );
@@ -904,6 +1040,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
   },
+  overlayPressable: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+  },
   modal: {
     backgroundColor: 'rgba(128, 128, 128, 0.85)',
     borderRadius: 16,
@@ -913,6 +1056,7 @@ const styles = StyleSheet.create({
     backdropFilter: 'blur(10px)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.3)',
+    zIndex: 1000,
   },
   modalHeader: {
     flexDirection: 'row',

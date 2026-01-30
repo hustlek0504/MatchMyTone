@@ -55,7 +55,7 @@ export default function HomeScreen() {
               icon="🔬"
               title="Color Analysis"
               subtitle="Find the colors that make you glow — your perfect match is just a tap away!"
-              onPress={() => alert('Color Analysis feature coming soon!')}
+              onPress={() => router.push('/ColorAnalysis')}
             />
             <AnalysisCard
               icon="💄"

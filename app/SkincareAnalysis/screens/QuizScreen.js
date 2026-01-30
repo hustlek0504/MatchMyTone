@@ -54,12 +54,12 @@ export default function QuizScreen() {
     setTimeout(() => {
       if (index < questionsState.length - 1) {
         setIndex(index + 1);
-      } else {
-        router.push({
-          pathname: "/SkincareAnalysis/result",
+    } else {
+      router.push({
+        pathname: "/SkincareAnalysis/result",
           params: { answers: JSON.stringify({ ...answers, [questionsState[index].id]: option }) },
-        });
-      }
+      });
+    }
     }, 180);
   };
 
@@ -68,7 +68,7 @@ export default function QuizScreen() {
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="dark-content" backgroundColor="#FFF8E7" />
-      <View style={styles.container}>
+    <View style={styles.container}>
         <View style={{ height: 40 }} />
         <View style={styles.headerRow}>
           <TouchableOpacity
@@ -102,11 +102,11 @@ export default function QuizScreen() {
                   <View style={styles.optionLabel}>
                     <Text style={styles.optionLabelText}>{opt.label}</Text>
                   </View>
-                  <Text style={styles.optionText}>{opt.text}</Text>
+                <Text style={styles.optionText}>{opt.text}</Text>
                 </View>
               </TouchableOpacity>
             ))}
-          </ScrollView>
+        </ScrollView>
         </Animated.View>
 
         <View style={styles.footer}>

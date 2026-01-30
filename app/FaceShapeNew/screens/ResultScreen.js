@@ -1,4 +1,8 @@
 import React, { useEffect, useState } from "react";
+import { quizAPI } from "../../../src/api";
+import { useRouter } from "expo-router";
+import { TouchableOpacity } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 
 // Using placeholder images from assets
 import ovalImg from "../../../assets/oval.png";
@@ -203,6 +207,7 @@ const SHAPE_DATA = {
 import { useLocalSearchParams } from "expo-router";
 
 export default function ResultScreen() {
+  const router = useRouter();
   const params = useLocalSearchParams();
   const answersParam = params.answers;
   const answers = answersParam ? (typeof answersParam === 'string' ? JSON.parse(answersParam) : answersParam) : {};
@@ -230,6 +235,25 @@ export default function ResultScreen() {
     }
   }, [answersParam]);
 
+  // Save result to API
+  useEffect(() => {
+    const saveResult = async () => {
+      if (!result || !answersParam) return;
+      
+      try {
+        const parsedAnswers = typeof answersParam === 'string' ? JSON.parse(answersParam) : answersParam;
+        await quizAPI.saveFaceShapeResult(parsedAnswers, result);
+      } catch (error) {
+        console.error('Error saving face shape result:', error);
+        // Fail silently - don't interrupt user experience
+      }
+    };
+
+    if (result) {
+      saveResult();
+    }
+  }, [result, answersParam]);
+
   if (!result) return <Text>Loading...</Text>;
   const shape = SHAPE_DATA[result];
 
@@ -237,7 +261,10 @@ export default function ResultScreen() {
     <SafeAreaView style={styles.safe}>
       <StatusBar backgroundColor="#FFF8E7" barStyle="dark-content" />
       <ScrollView contentContainerStyle={styles.scroll}>
-        <View style={{ height: 30 }} />
+        <TouchableOpacity onPress={() => router.push("/home")} style={styles.backButton}>
+          <Ionicons name="chevron-back" size={26} color="#2C2C2C" />
+        </TouchableOpacity>
+        <View style={{ height: 10 }} />
 
         <Text style={styles.title}>𝑯𝒆𝒓𝒆 𝒂𝒓𝒆 𝒚𝒐𝒖𝒓 𝒓𝒆𝒔𝒖𝒍𝒕𝒔! 🎉</Text>
         <Text style={styles.subtitle}>
@@ -318,7 +345,13 @@ export default function ResultScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: "#FFF8E7" },
   scroll: { padding: 20, paddingBottom: 40 },
-
+  backButton: {
+    width: 36,
+    height: 36,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 8,
+  },
   title: { fontSize: 24, fontWeight: "700", color: "#2C2C2C" },
   subtitle: { fontSize: 14, color: "#6B6B6B", marginVertical: 10 },
 

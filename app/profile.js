@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter, useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { profileAPI, authAPI } from '../src/api';
 
 const { width, height } = Dimensions.get('window');
 
@@ -25,23 +26,23 @@ export default function ProfileScreen() {
 
   const fetchUserData = async () => {
     try {
-      // First try to get currentUser
+      // Try API first, fallback to AsyncStorage for compatibility
+      try {
+        const response = await profileAPI.getProfile();
+        if (response.user) {
+          setUserData(response.user);
+          setLoading(false);
+          return;
+        }
+      } catch (apiError) {
+        console.log('API fetch failed, trying AsyncStorage fallback:', apiError);
+      }
+
+      // Fallback to AsyncStorage
       const currentUser = await AsyncStorage.getItem('currentUser');
       if (currentUser) {
         const user = JSON.parse(currentUser);
-        // Try to get full user data from registeredUsers
-        const registeredUsers = await AsyncStorage.getItem('registeredUsers');
-        if (registeredUsers) {
-          const users = JSON.parse(registeredUsers);
-          const fullUserData = users.find(u => u.email === user.email || u.name === user.name);
-          if (fullUserData) {
-            setUserData(fullUserData);
-          } else {
-            setUserData(user);
-          }
-        } else {
           setUserData(user);
-        }
       } else {
         Alert.alert('Error', 'No user data found. Please login again.');
         router.replace('/');
@@ -61,10 +62,13 @@ export default function ProfileScreen() {
 
   const handleLogout = async () => {
     try {
-      await AsyncStorage.removeItem('currentUser');
+      await authAPI.logout();
       router.replace('/');
     } catch (error) {
       console.error('Error logging out:', error);
+      // Still try to clear local storage
+      await AsyncStorage.removeItem('currentUser');
+      router.replace('/');
     }
   };
 
