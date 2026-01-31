@@ -66,3 +66,6 @@ npx expo run:android
 3. If using Expo Go, switch to a development build (required for native modules)
 
 
+
+
+

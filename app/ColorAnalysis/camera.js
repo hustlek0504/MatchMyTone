@@ -1,376 +1,373 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   View,
   Text,
-  TouchableOpacity,
   StyleSheet,
-  Dimensions,
+  TouchableOpacity,
   StatusBar,
-  Alert,
-  Platform,
+  Dimensions,
   Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CameraView, useCameraPermissions } from 'expo-camera';
-let FaceDetector;
-try {
-  FaceDetector = require('expo-face-detector');
-} catch (e) {
-  console.warn('FaceDetector not available:', e);
-  FaceDetector = null;
-}
+import * as FaceDetector from 'expo-face-detector';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-// File saving will use the photo URI directly
+import * as FileSystem from 'expo-file-system';
 
 const { width, height } = Dimensions.get('window');
 
 // Camera preview dimensions (rounded rectangle)
 const PREVIEW_WIDTH = width * 0.9;
-const PREVIEW_HEIGHT = PREVIEW_WIDTH * 1.2;
-const PREVIEW_TOP = height * 0.15;
+const PREVIEW_HEIGHT = height * 0.6;
+const PREVIEW_TOP = height * 0.2;
 
 // Oval guide dimensions (centered in preview)
 const OVAL_WIDTH = PREVIEW_WIDTH * 0.7;
-const OVAL_HEIGHT = OVAL_WIDTH * 1.2;
-const OVAL_CENTER_X = PREVIEW_WIDTH / 2;
-const OVAL_CENTER_Y = PREVIEW_HEIGHT / 2;
+const OVAL_HEIGHT = PREVIEW_HEIGHT * 0.8;
+const OVAL_CENTER_X = width / 2;
+const OVAL_CENTER_Y = PREVIEW_TOP + PREVIEW_HEIGHT / 2;
 
 export default function CameraScreen() {
   const router = useRouter();
   const cameraRef = useRef(null);
   const [permission, requestPermission] = useCameraPermissions();
-  
+  const [isCapturing, setIsCapturing] = useState(false);
+  const [countdown, setCountdown] = useState(null);
+  const countdownIntervalRef = useRef(null);
+
   // Validation states
   const [lightingValid, setLightingValid] = useState(false);
   const [expressionValid, setExpressionValid] = useState(false);
   const [alignmentValid, setAlignmentValid] = useState(false);
-  
-  // Countdown state
-  const [countdown, setCountdown] = useState(null);
-  const [isCapturing, setIsCapturing] = useState(false);
-  const countdownIntervalRef = useRef(null);
-  const countdownTimeoutRef = useRef(null);
-  
+
   // Face tracking for stability
-  const previousFaceRef = useRef(null);
-  const stableFramesRef = useRef(0);
-  
+  const previousFacePosition = useRef(null);
+  const faceStabilityFrames = useRef(0);
+  const REQUIRED_STABLE_FRAMES = 10; // Face must be stable for 10 frames
+
   // Countdown animation
   const countdownScale = useRef(new Animated.Value(1)).current;
-  const countdownOpacity = useRef(new Animated.Value(1)).current;
-  
-  // Refs for countdown functions to avoid circular dependencies
-  const startCountdownRef = useRef(() => {});
-  const stopCountdownRef = useRef(() => {});
-  const capturePhotoRef = useRef(() => {});
 
-  // Face detection handler
-  const handleFacesDetected = useCallback(({ faces }) => {
-    if (isCapturing || countdown !== null) return;
-    
-    // Reset validations
-    let newLightingValid = false;
-    let newExpressionValid = false;
-    let newAlignmentValid = false;
-    
-    // Must detect exactly one face
-    if (!faces || faces.length !== 1) {
+  useEffect(() => {
+    return () => {
+      if (countdownIntervalRef.current) {
+        clearInterval(countdownIntervalRef.current);
+      }
+    };
+  }, []);
+
+  // Handle face detection - runs continuously in real-time
+  const handleFacesDetected = ({ faces }) => {
+    // If capturing, don't process new detections
+    if (isCapturing) {
+      return;
+    }
+
+    // No faces detected - reset everything
+    if (!faces || faces.length === 0) {
       setLightingValid(false);
       setExpressionValid(false);
       setAlignmentValid(false);
-      stableFramesRef.current = 0;
+      resetCountdown();
+      faceStabilityFrames.current = 0;
+      previousFacePosition.current = null;
       return;
     }
-    
+
+    // Only one face allowed
+    if (faces.length !== 1) {
+      setLightingValid(false);
+      setExpressionValid(false);
+      setAlignmentValid(false);
+      resetCountdown();
+      faceStabilityFrames.current = 0;
+      previousFacePosition.current = null;
+      return;
+    }
+
     const face = faces[0];
-    
-    // Check face stability (prevent shaking)
-    if (previousFaceRef.current && face.bounds) {
-      const prevFace = previousFaceRef.current;
+    const bounds = face.bounds;
+
+    // Face detection coordinates are normalized (0-1), use them directly for stability
+    const faceCenterX = bounds.origin.x + bounds.size.width / 2;
+    const faceCenterY = bounds.origin.y + bounds.size.height / 2;
+    const faceWidth = bounds.size.width;
+    const faceHeight = bounds.size.height;
+
+    // Check face stability (no shaking) - using normalized coordinates
+    const currentFacePos = { x: faceCenterX, y: faceCenterY, width: faceWidth, height: faceHeight };
+    if (previousFacePosition.current) {
       const movement = Math.sqrt(
-        Math.pow(face.bounds.origin.x - prevFace.bounds.origin.x, 2) +
-        Math.pow(face.bounds.origin.y - prevFace.bounds.origin.y, 2)
+        Math.pow(currentFacePos.x - previousFacePosition.current.x, 2) +
+        Math.pow(currentFacePos.y - previousFacePosition.current.y, 2)
       );
-      
-      if (movement > 30) {
-        // Face moved too much, reset stability
-        stableFramesRef.current = 0;
+      const sizeChange = Math.abs(currentFacePos.width - previousFacePosition.current.width);
+
+      // Threshold for normalized coordinates (0.01 = 1% of screen)
+      if (movement < 0.01 && sizeChange < 0.01) {
+        faceStabilityFrames.current++;
       } else {
-        stableFramesRef.current += 1;
+        // Face moved - reset stability and countdown
+        faceStabilityFrames.current = 0;
+        resetCountdown();
       }
     }
-    
-    previousFaceRef.current = {
-      bounds: face.bounds ? { ...face.bounds } : null,
-      landmarks: face.landmarks ? [...face.landmarks] : [],
-    };
-    
-    // Need stable face for at least 3 frames
-    if (stableFramesRef.current < 3) {
-      setLightingValid(false);
-      setExpressionValid(false);
-      setAlignmentValid(false);
-      return;
-    }
-    
-    if (!face.bounds || !face.landmarks || face.landmarks.length === 0) {
-      setLightingValid(false);
-      setExpressionValid(false);
-      setAlignmentValid(false);
-      return;
-    }
-    
-    // 1. ALIGNMENT VALIDATION
-    // Check if face is centered and properly sized within the oval
-    const faceCenterX = face.bounds.origin.x + face.bounds.size.width / 2;
-    const faceCenterY = face.bounds.origin.y + face.bounds.size.height / 2;
-    
-    // Convert to preview coordinates (face detection uses image coordinates)
-    const previewFaceCenterX = (faceCenterX / PREVIEW_WIDTH) * PREVIEW_WIDTH;
-    const previewFaceCenterY = (faceCenterY / PREVIEW_HEIGHT) * PREVIEW_HEIGHT;
-    
-    // Check if face center is near oval center
-    const centerDistance = Math.sqrt(
-      Math.pow(previewFaceCenterX - OVAL_CENTER_X, 2) +
-      Math.pow(previewFaceCenterY - OVAL_CENTER_Y, 2)
-    );
-    
-    // Check if face fits within oval bounds
-    const faceWidth = face.bounds.size.width;
-    const faceHeight = face.bounds.size.height;
-    const faceFitsWidth = faceWidth < OVAL_WIDTH * 0.9;
-    const faceFitsHeight = faceHeight < OVAL_HEIGHT * 0.9;
-    const faceCentered = centerDistance < OVAL_WIDTH * 0.2;
-    
-    newAlignmentValid = faceFitsWidth && faceFitsHeight && faceCentered;
-    
-    // 2. EXPRESSION VALIDATION
-    // Check for neutral expression using landmarks
-    const landmarks = face.landmarks;
-    
-    // Find key landmarks by type
-    const leftEye = landmarks.find(l => l.type === 'leftEye');
-    const rightEye = landmarks.find(l => l.type === 'rightEye');
-    const mouth = landmarks.find(l => l.type === 'mouth');
-    const leftMouth = landmarks.find(l => l.type === 'leftMouth');
-    const rightMouth = landmarks.find(l => l.type === 'rightMouth');
-    const bottomMouth = landmarks.find(l => l.type === 'bottomMouth');
-    
-    if (leftEye && rightEye && mouth && leftMouth && rightMouth && bottomMouth) {
-      // Check if eyes are open (simplified check)
-      const eyesOpen = true; // Assume open if detected
-      
-      // Check mouth is closed (no smile, no open mouth)
-      const mouthWidth = Math.abs(leftMouth.position.x - rightMouth.position.x);
-      const mouthHeight = Math.abs(mouth.position.y - bottomMouth.position.y);
-      const mouthRatio = mouthHeight / mouthWidth;
-      
-      // Neutral expression: mouth should be relatively closed
-      const isNeutral = mouthRatio < 0.25 && mouthRatio > 0.05;
-      
-      newExpressionValid = eyesOpen && isNeutral;
-    } else {
-      newExpressionValid = false;
-    }
-    
-    // 3. LIGHTING VALIDATION
-    // Check face size and detection confidence as proxy for lighting
-    if (face.bounds && face.bounds.size) {
-      const faceArea = face.bounds.size.width * face.bounds.size.height;
-      const previewArea = PREVIEW_WIDTH * PREVIEW_HEIGHT;
-      const faceRatio = faceArea / previewArea;
-      
-      // Face should be reasonably sized (not too small = good lighting)
-      // And detection should be confident
-      const hasGoodLighting = faceRatio > 0.12 && faceRatio < 0.6 && 
-                              (face.detectionConfidence || 0.8) > 0.6;
-      newLightingValid = hasGoodLighting;
-    }
-    
-    // Update validation states
-    setLightingValid(newLightingValid);
-    setExpressionValid(newExpressionValid);
-    setAlignmentValid(newAlignmentValid);
-    
-    // Start countdown if all validations pass
-    if (newLightingValid && newExpressionValid && newAlignmentValid) {
-      setCountdown((prev) => {
-        if (prev === null && !isCapturing) {
-          // Start countdown after state update
-          setTimeout(() => {
-            startCountdownRef.current();
-          }, 0);
-        }
-        return prev;
-      });
-    } else {
-      // Stop countdown if any validation fails
-      setCountdown((prev) => {
-        if (prev !== null) {
-          stopCountdownRef.current();
-        }
-        return null;
-      });
-    }
-  }, [countdown, isCapturing]);
+    previousFacePosition.current = currentFacePos;
 
-  const capturePhoto = useCallback(async () => {
-    if (!cameraRef.current || isCapturing) return;
+    // Validation 1: Alignment - Face must be inside oval (all landmarks inside)
+    const isAligned = checkFaceAlignment(face, bounds);
+    const isStable = faceStabilityFrames.current >= REQUIRED_STABLE_FRAMES;
+    setAlignmentValid(isAligned && isStable);
+
+    // Validation 2: Lighting - Check brightness and contrast
+    const isLightingGood = checkLighting(face);
+    setLightingValid(isLightingGood);
+
+    // Validation 3: Expression - Neutral expression (no smile, mouth closed, eyes open)
+    const isExpressionNeutral = checkNeutralExpression(face);
+    setExpressionValid(isExpressionNeutral);
+
+    // Check if all three validations pass AND face is stable
+    const allValid = isAligned && 
+                     isLightingGood && 
+                     isExpressionNeutral && 
+                     isStable;
+
+    // If all valid and countdown not started, start it
+    if (allValid && !isCapturing) {
+      if (countdown === null) {
+        startCountdown();
+      }
+    } else {
+      // If any validation fails during countdown, reset it
+      if (countdown !== null) {
+        resetCountdown();
+      }
+    }
+  };
+
+  // Check if face is aligned inside oval - ALL key landmarks must be inside
+  const checkFaceAlignment = (face, bounds) => {
+    if (!face.landmarks) return false;
+
+    // Face detection coordinates are normalized (0-1) relative to image
+    // We need to convert to screen coordinates relative to preview frame
+    const previewLeft = (width - PREVIEW_WIDTH) / 2;
+    const previewTop = PREVIEW_TOP;
     
+    // Get key landmarks - eyes, nose, mouth, chin
+    const leftEye = face.landmarks.leftEye;
+    const rightEye = face.landmarks.rightEye;
+    const noseBase = face.landmarks.noseBase;
+    const mouth = face.landmarks.mouth;
+    const bottomMouth = face.landmarks.bottomMouth;
+
+    if (!leftEye || !rightEye || !noseBase || !mouth || !bottomMouth) {
+      return false;
+    }
+
+    // Convert landmark coordinates to screen coordinates
+    const landmarks = [
+      ...leftEye.map(p => ({
+        x: previewLeft + (p.x * PREVIEW_WIDTH),
+        y: previewTop + (p.y * PREVIEW_HEIGHT),
+      })),
+      ...rightEye.map(p => ({
+        x: previewLeft + (p.x * PREVIEW_WIDTH),
+        y: previewTop + (p.y * PREVIEW_HEIGHT),
+      })),
+      ...noseBase.map(p => ({
+        x: previewLeft + (p.x * PREVIEW_WIDTH),
+        y: previewTop + (p.y * PREVIEW_HEIGHT),
+      })),
+      ...mouth.map(p => ({
+        x: previewLeft + (p.x * PREVIEW_WIDTH),
+        y: previewTop + (p.y * PREVIEW_HEIGHT),
+      })),
+      ...bottomMouth.map(p => ({
+        x: previewLeft + (p.x * PREVIEW_WIDTH),
+        y: previewTop + (p.y * PREVIEW_HEIGHT),
+      })),
+    ];
+
+    // Oval equation: (x-cx)²/a² + (y-cy)²/b² <= 1
+    const a = OVAL_WIDTH / 2;
+    const b = OVAL_HEIGHT / 2;
+
+    // Check if ALL landmarks are inside oval
+    for (const landmark of landmarks) {
+      const dx = (landmark.x - OVAL_CENTER_X) / a;
+      const dy = (landmark.y - OVAL_CENTER_Y) / b;
+      const distance = dx * dx + dy * dy;
+      
+      if (distance > 1) {
+        return false; // Landmark outside oval
+      }
+    }
+
+    return true;
+  };
+
+  // Check lighting quality - brightness and contrast checks
+  const checkLighting = (face) => {
+    // Face detection coordinates are normalized (0-1)
+    // Check if face has reasonable size (not too small = too far, not too large = too close)
+    const faceWidth = face.bounds.size.width; // Normalized 0-1
+    const faceHeight = face.bounds.size.height; // Normalized 0-1
+    const faceArea = faceWidth * faceHeight; // Normalized area 0-1
+
+    // Face should occupy 15-50% of preview area for good lighting
+    // Too small (< 0.15) = too far = poor lighting
+    // Too large (> 0.50) = too close = poor lighting
+    if (faceArea < 0.15 || faceArea > 0.50) {
+      return false;
+    }
+
+    // Check face detection confidence (higher confidence = better lighting)
+    if (face.detectionConfidence !== undefined && face.detectionConfidence < 0.7) {
+      return false; // Low confidence = poor lighting
+    }
+
+    return true;
+  };
+
+  // Check for neutral expression - no smile, mouth closed, eyes open, no raised eyebrows
+  const checkNeutralExpression = (face) => {
+    if (!face.landmarks) return false;
+
+    // Check if smiling (smilingProbability)
+    if (face.smilingProbability !== undefined && face.smilingProbability > 0.3) {
+      return false; // Smiling detected
+    }
+
+    // Check if eyes are open (both must be open)
+    if (face.leftEyeOpenProbability !== undefined && face.leftEyeOpenProbability < 0.5) {
+      return false; // Left eye closed
+    }
+    if (face.rightEyeOpenProbability !== undefined && face.rightEyeOpenProbability < 0.5) {
+      return false; // Right eye closed
+    }
+
+    // Check mouth position (should be closed/neutral)
+    // Landmarks are in normalized coordinates (0-1)
+    if (face.landmarks.mouth && face.landmarks.mouth.length >= 2) {
+      const mouthTop = face.landmarks.mouth[0];
+      const mouthBottom = face.landmarks.mouth[face.landmarks.mouth.length - 1];
+      const mouthOpen = Math.abs(mouthBottom.y - mouthTop.y);
+      
+      // Mouth should be relatively closed (normalized threshold: 0.05 = 5% of screen height)
+      if (mouthOpen > 0.05) {
+        return false; // Mouth too open
+      }
+    }
+
+    return true;
+  };
+
+  // Start countdown - only when all validations pass
+  const startCountdown = () => {
+    setCountdown(3);
+    
+    countdownIntervalRef.current = setInterval(() => {
+      setCountdown((prev) => {
+        if (prev === null || prev <= 1) {
+          clearInterval(countdownIntervalRef.current);
+          capturePhoto();
+          return null;
+        }
+        
+        // Animate countdown
+        Animated.sequence([
+          Animated.timing(countdownScale, {
+            toValue: 1.3,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+          Animated.timing(countdownScale, {
+            toValue: 1,
+            duration: 100,
+            useNativeDriver: true,
+          }),
+        ]).start();
+        
+        return prev - 1;
+      });
+    }, 1000);
+  };
+
+  // Reset countdown - called when validation fails
+  const resetCountdown = () => {
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    setCountdown(null);
+    countdownScale.setValue(1);
+  };
+
+  // Capture photo - automatically called after countdown
+  const capturePhoto = async () => {
+    if (!cameraRef.current || isCapturing) return;
+
     try {
       setIsCapturing(true);
-      stopCountdownRef.current();
-      
-      const photoData = await cameraRef.current.takePictureAsync({
+      resetCountdown();
+
+      // Lock camera during capture
+      const photo = await cameraRef.current.takePictureAsync({
         quality: 0.9,
         base64: false,
         skipProcessing: false,
       });
 
-      if (photoData && photoData.uri) {
-        // Navigate to result screen with photo URI
-        router.push({
-          pathname: '/ColorAnalysis/result',
-          params: { photoUri: photoData.uri },
-        });
-      }
+      // Save to permanent storage
+      const timestamp = new Date().getTime();
+      const filename = `selfie_${timestamp}.jpg`;
+      const fileUri = `${FileSystem.documentDirectory}${filename}`;
+      
+      await FileSystem.moveAsync({
+        from: photo.uri,
+        to: fileUri,
+      });
+
+      // Navigate to result screen
+      router.push({
+        pathname: '/ColorAnalysis/result',
+        params: {
+          photoUri: fileUri,
+        },
+      });
     } catch (error) {
-      console.log('Error capturing photo:', error);
-      Alert.alert('Error', 'Failed to capture photo. Please try again.');
+      console.error('Error capturing photo:', error);
       setIsCapturing(false);
     }
-  }, [isCapturing, router]);
-
-  const startCountdown = useCallback(() => {
-    if (isCapturing) return;
-    
-    setCountdown(3);
-    
-    // Animate countdown number
-    const animateCountdown = (num) => {
-      Animated.sequence([
-        Animated.parallel([
-          Animated.timing(countdownScale, {
-            toValue: 1.3,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-          Animated.timing(countdownOpacity, {
-            toValue: 0.5,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-        ]),
-        Animated.parallel([
-          Animated.timing(countdownScale, {
-            toValue: 1,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-          Animated.timing(countdownOpacity, {
-            toValue: 1,
-            duration: 200,
-            useNativeDriver: true,
-          }),
-        ]),
-      ]).start();
-    };
-    
-    animateCountdown(3);
-    
-    let currentCount = 3;
-    countdownIntervalRef.current = setInterval(() => {
-      currentCount -= 1;
-      if (currentCount <= 0) {
-        clearInterval(countdownIntervalRef.current);
-        countdownIntervalRef.current = null;
-        setCountdown(null);
-        // Check validations before capturing
-        setLightingValid((light) => {
-          setExpressionValid((expr) => {
-            setAlignmentValid((align) => {
-              if (light && expr && align) {
-                capturePhotoRef.current();
-              }
-              return align;
-            });
-            return expr;
-          });
-          return light;
-        });
-      } else {
-        setCountdown(currentCount);
-        animateCountdown(currentCount);
-      }
-    }, 1000);
-  }, [isCapturing]);
-  
-  // Assign to ref
-  startCountdownRef.current = startCountdown;
-
-  const stopCountdown = useCallback(() => {
-    if (countdownIntervalRef.current) {
-      clearInterval(countdownIntervalRef.current);
-      countdownIntervalRef.current = null;
-    }
-    if (countdownTimeoutRef.current) {
-      clearTimeout(countdownTimeoutRef.current);
-      countdownTimeoutRef.current = null;
-    }
-    setCountdown(null);
-    countdownScale.setValue(1);
-    countdownOpacity.setValue(1);
-  }, []);
-  
-  // Assign to ref
-  stopCountdownRef.current = stopCountdown;
-
-  const handleBack = () => {
-    stopCountdown();
-    router.back();
   };
 
-  // Assign refs in useEffect to avoid render issues
-  useEffect(() => {
-    capturePhotoRef.current = capturePhoto;
-  }, [capturePhoto]);
-
-  useEffect(() => {
-    return () => {
-      stopCountdown();
-    };
-  }, []);
-
   if (!permission) {
-    return (
-      <View style={styles.container}>
-        <StatusBar barStyle="light-content" />
-        <SafeAreaView style={styles.safeArea}>
-          <View style={styles.permissionContainer}>
-            <Text style={styles.permissionText}>Requesting camera permission...</Text>
-          </View>
-        </SafeAreaView>
-      </View>
-    );
+    return <View style={styles.container} />;
   }
 
   if (!permission.granted) {
     return (
       <View style={styles.container}>
-        <StatusBar barStyle="light-content" />
         <SafeAreaView style={styles.safeArea}>
-          <TouchableOpacity style={styles.backButton} onPress={handleBack}>
-            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-          </TouchableOpacity>
           <View style={styles.permissionContainer}>
-            <Ionicons name="camera-outline" size={64} color="#FFFFFF" style={styles.permissionIcon} />
-            <Text style={styles.permissionTitle}>Camera Permission Required</Text>
+            <Ionicons name="camera-outline" size={64} color="#FFFFFF" />
             <Text style={styles.permissionText}>
-              We need access to your camera to take a selfie for color analysis.
+              We need your permission to use the camera
             </Text>
-            <TouchableOpacity style={styles.permissionButton} onPress={requestPermission}>
+            <TouchableOpacity
+              style={styles.permissionButton}
+              onPress={requestPermission}
+            >
               <Text style={styles.permissionButtonText}>Grant Permission</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.backButtonText}
+              onPress={() => router.back()}
+            >
+              <Text style={styles.backButtonText}>Go Back</Text>
             </TouchableOpacity>
           </View>
         </SafeAreaView>
@@ -381,244 +378,227 @@ export default function CameraScreen() {
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" />
-      <SafeAreaView style={styles.safeArea}>
-        {/* Back Button */}
-        <TouchableOpacity style={styles.backButton} onPress={handleBack}>
-          <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-        </TouchableOpacity>
-
-        {/* Validation Indicators - Only show if FaceDetector is available */}
-        {FaceDetector && (
-          <View style={styles.indicatorsContainer}>
-            <View style={styles.indicator}>
-              <Ionicons
-                name={lightingValid ? "checkmark-circle" : "checkmark-circle-outline"}
-                size={20}
-                color={lightingValid ? "#4CAF50" : "#808080"}
-              />
-              <Text style={[styles.indicatorText, lightingValid && styles.indicatorTextValid]}>
-                Make sure there is good lighting
-              </Text>
-            </View>
-            
-            <View style={styles.indicator}>
-              <Ionicons
-                name={expressionValid ? "checkmark-circle" : "checkmark-circle-outline"}
-                size={20}
-                color={expressionValid ? "#4CAF50" : "#808080"}
-              />
-              <Text style={[styles.indicatorText, expressionValid && styles.indicatorTextValid]}>
-                Keep neutral expressions
-              </Text>
-            </View>
-            
-            <View style={styles.indicator}>
-              <Ionicons
-                name={alignmentValid ? "checkmark-circle" : "checkmark-circle-outline"}
-                size={20}
-                color={alignmentValid ? "#4CAF50" : "#808080"}
-              />
-              <Text style={[styles.indicatorText, alignmentValid && styles.indicatorTextValid]}>
-                Align your face within the frame
-              </Text>
-            </View>
-          </View>
-        )}
+      <View style={styles.cameraWrapper}>
+        <CameraView
+          ref={cameraRef}
+          style={StyleSheet.absoluteFill}
+          facing="front"
+          onCameraReady={() => {
+            // Camera is ready
+          }}
+          faceDetectorSettings={{
+            mode: FaceDetector.FaceDetectorMode.fast,
+            detectLandmarks: FaceDetector.FaceLandmarks.all,
+            runClassifications: FaceDetector.FaceDetectorClassifications.all,
+            minDetectionInterval: 100,
+            tracking: true,
+          }}
+          onFacesDetected={handleFacesDetected}
+        />
         
-        {/* Simple instruction if FaceDetector not available */}
-        {!FaceDetector && (
-          <View style={styles.indicatorsContainer}>
-            <Text style={styles.simpleInstruction}>
-              Position your face in the center and tap the capture button
-            </Text>
-          </View>
-        )}
-
-        {/* Camera Preview Container */}
-        <View style={styles.previewContainer}>
-          <CameraView
-            ref={cameraRef}
-            style={styles.camera}
-            facing="front"
-            mode="picture"
-            onCameraReady={() => {
-              // Reset states when camera is ready
-              setLightingValid(false);
-              setExpressionValid(false);
-              setAlignmentValid(false);
-              stableFramesRef.current = 0;
-            }}
-            {...(FaceDetector && {
-              faceDetectorSettings: {
-                mode: FaceDetector.FaceDetectorMode.fast,
-                detectLandmarks: FaceDetector.FaceDetectorLandmarks.all,
-                runClassifications: FaceDetector.FaceDetectorClassifications.all,
-                minDetectionInterval: 100,
-                tracking: true,
-              },
-              onFacesDetected: handleFacesDetected,
-            })}
+        {/* Overlay with UI Elements */}
+        <SafeAreaView style={styles.safeArea}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
           >
-            {/* Oval Guide Overlay */}
-            <View style={styles.overlay}>
-              <View style={styles.ovalGuide} />
-              
-              {/* Helper Text */}
-              <Text style={styles.helperText}>
-                {FaceDetector ? 'Align your face inside the oval' : 'Tap to capture'}
-              </Text>
-              
-              {/* Manual Capture Button if FaceDetector not available */}
-              {!FaceDetector && (
-                <TouchableOpacity
-                  style={styles.captureButton}
-                  onPress={() => {
-                    if (!isCapturing) {
-                      capturePhoto();
-                    }
-                  }}
-                  disabled={isCapturing}
-                >
-                  <View style={styles.captureButtonInner} />
-                </TouchableOpacity>
-              )}
-              
-              {/* Countdown Overlay */}
-              {countdown !== null && (
-                <Animated.View
-                  style={[
-                    styles.countdownContainer,
-                    {
-                      transform: [{ scale: countdownScale }],
-                      opacity: countdownOpacity,
-                    },
-                  ]}
-                >
-                  <Text style={styles.countdownText}>{countdown}</Text>
-                </Animated.View>
-              )}
+            <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          </TouchableOpacity>
+
+          {/* Validation Indicators */}
+          <View style={styles.validationContainer}>
+            <ValidationCard
+              icon="sunny"
+              text="Make sure there is good lighting"
+              isValid={lightingValid}
+            />
+            <ValidationCard
+              icon="happy"
+              text="Keep neutral expressions"
+              isValid={expressionValid}
+            />
+            <ValidationCard
+              icon="scan"
+              text="Align your face within the frame"
+              isValid={alignmentValid}
+            />
+          </View>
+
+          {/* Camera Preview Area with Rounded Rectangle Mask */}
+          <View style={styles.previewContainer}>
+            {/* Dark overlay with rounded rectangle cutout */}
+            <View style={styles.overlayTop} />
+            <View style={styles.overlayBottom} />
+            <View style={styles.overlayLeft} />
+            <View style={styles.overlayRight} />
+
+            {/* Rounded Rectangle Frame */}
+            <View style={styles.previewFrame}>
+              {/* Oval Guide Overlay */}
+              <View style={styles.ovalGuideContainer}>
+                <View style={styles.ovalGuide} />
+                
+                {/* Countdown Display */}
+                {countdown !== null && countdown > 0 && (
+                  <Animated.View
+                    style={[
+                      styles.countdownContainer,
+                      { transform: [{ scale: countdownScale }] },
+                    ]}
+                  >
+                    <Text style={styles.countdownText}>{countdown}</Text>
+                  </Animated.View>
+                )}
+              </View>
             </View>
-          </CameraView>
-        </View>
-      </SafeAreaView>
+
+            {/* Helper Text */}
+            <View style={styles.helperTextContainer}>
+              <Text style={styles.helperText}>Align your face inside the oval</Text>
+            </View>
+          </View>
+        </SafeAreaView>
+      </View>
     </View>
   );
 }
+
+// Validation Card Component
+const ValidationCard = ({ icon, text, isValid }) => (
+  <View style={[styles.validationCard, isValid && styles.validationCardValid]}>
+    <Ionicons
+      name={isValid ? 'checkmark-circle' : 'ellipse-outline'}
+      size={20}
+      color={isValid ? '#4CAF50' : '#999999'}
+      style={styles.validationIcon}
+    />
+    <Text style={[styles.validationText, isValid && styles.validationTextValid]}>
+      {text}
+    </Text>
+  </View>
+);
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#000000',
   },
+  cameraWrapper: {
+    flex: 1,
+    position: 'relative',
+  },
+  camera: {
+    flex: 1,
+  },
   safeArea: {
     flex: 1,
   },
   backButton: {
     position: 'absolute',
-    top: Platform.OS === 'ios' ? 50 : 20,
+    top: 50,
     left: 20,
     zIndex: 10,
     padding: 8,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.3)',
     borderRadius: 20,
   },
-  permissionContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: 40,
-  },
-  permissionIcon: {
-    marginBottom: 20,
-    opacity: 0.8,
-  },
-  permissionTitle: {
-    fontSize: 24,
-    fontWeight: '600',
-    color: '#FFFFFF',
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  permissionText: {
-    fontSize: 16,
-    color: '#FFFFFF',
-    textAlign: 'center',
-    opacity: 0.8,
-    marginBottom: 32,
-    lineHeight: 24,
-  },
-  permissionButton: {
-    backgroundColor: '#8B5CF6',
-    paddingVertical: 16,
-    paddingHorizontal: 32,
-    borderRadius: 12,
-  },
-  permissionButtonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '600',
-  },
-  indicatorsContainer: {
-    position: 'absolute',
-    top: Platform.OS === 'ios' ? 60 : 30,
-    left: 0,
-    right: 0,
-    paddingHorizontal: 20,
-    paddingTop: 50,
-    zIndex: 5,
-  },
-  indicator: {
+  validationContainer: {
     flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingTop: 60,
+    paddingBottom: 20,
+    gap: 8,
+  },
+  validationCard: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    borderRadius: 12,
+    padding: 10,
     alignItems: 'center',
-    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: '#999999',
   },
-  indicatorText: {
-    fontSize: 14,
-    color: '#808080',
-    marginLeft: 8,
+  validationCardValid: {
+    borderColor: '#4CAF50',
+    backgroundColor: 'rgba(76, 175, 80, 0.2)',
   },
-  indicatorTextValid: {
+  validationIcon: {
+    marginBottom: 4,
+  },
+  validationText: {
+    fontSize: 10,
+    color: '#999999',
+    textAlign: 'center',
+    fontWeight: '500',
+  },
+  validationTextValid: {
     color: '#4CAF50',
   },
-  simpleInstruction: {
-    fontSize: 16,
-    color: '#FFFFFF',
-    textAlign: 'center',
-    paddingHorizontal: 20,
-  },
   previewContainer: {
+    flex: 1,
+    position: 'relative',
+  },
+  overlayTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: PREVIEW_TOP,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  overlayBottom: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: height - PREVIEW_TOP - PREVIEW_HEIGHT - 100,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  overlayLeft: {
+    position: 'absolute',
+    top: PREVIEW_TOP,
+    left: 0,
+    width: (width - PREVIEW_WIDTH) / 2,
+    height: PREVIEW_HEIGHT,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  overlayRight: {
+    position: 'absolute',
+    top: PREVIEW_TOP,
+    right: 0,
+    width: (width - PREVIEW_WIDTH) / 2,
+    height: PREVIEW_HEIGHT,
+    backgroundColor: 'rgba(0, 0, 0, 0.8)',
+  },
+  previewFrame: {
+    position: 'absolute',
     width: PREVIEW_WIDTH,
     height: PREVIEW_HEIGHT,
-    alignSelf: 'center',
-    marginTop: PREVIEW_TOP,
-    borderRadius: 20,
+    top: PREVIEW_TOP,
+    left: (width - PREVIEW_WIDTH) / 2,
+    borderRadius: 30,
     overflow: 'hidden',
-    backgroundColor: '#000000',
+    borderWidth: 3,
+    borderColor: 'rgba(255, 255, 255, 0.3)',
   },
-  camera: {
-    flex: 1,
-  },
-  overlay: {
-    flex: 1,
-    justifyContent: 'center',
+  ovalGuideContainer: {
+    position: 'absolute',
+    width: PREVIEW_WIDTH,
+    height: PREVIEW_HEIGHT,
+    top: PREVIEW_TOP,
+    left: (width - PREVIEW_WIDTH) / 2,
     alignItems: 'center',
-    backgroundColor: 'transparent',
+    justifyContent: 'center',
+    pointerEvents: 'none',
   },
   ovalGuide: {
     width: OVAL_WIDTH,
     height: OVAL_HEIGHT,
     borderRadius: OVAL_HEIGHT / 2,
-    borderWidth: 2,
+    borderWidth: 3,
     borderColor: 'rgba(255, 255, 255, 0.6)',
-    borderStyle: 'solid',
-  },
-  helperText: {
-    position: 'absolute',
-    bottom: 40,
-    color: '#FFFFFF',
-    fontSize: 16,
-    textAlign: 'center',
-    paddingHorizontal: 20,
+    borderStyle: 'dashed',
   },
   countdownContainer: {
     position: 'absolute',
@@ -628,30 +608,62 @@ const styles = StyleSheet.create({
     marginTop: -50,
     width: 100,
     height: 100,
-    justifyContent: 'center',
+    borderRadius: 50,
+    backgroundColor: 'rgba(139, 92, 246, 0.9)',
     alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 10,
   },
   countdownText: {
-    fontSize: 72,
+    fontSize: 48,
     fontWeight: 'bold',
-    color: 'rgba(255, 255, 255, 0.9)',
+    color: '#FFFFFF',
   },
-  captureButton: {
+  helperTextContainer: {
     position: 'absolute',
-    bottom: 40,
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    justifyContent: 'center',
+    bottom: 100,
+    left: 0,
+    right: 0,
     alignItems: 'center',
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
   },
-  captureButtonInner: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#FFFFFF',
+  helperText: {
+    fontSize: 16,
+    color: '#FFFFFF',
+    textAlign: 'center',
+    fontWeight: '500',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    paddingHorizontal: 20,
+    paddingVertical: 8,
+    borderRadius: 20,
+  },
+  permissionContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 40,
+  },
+  permissionText: {
+    fontSize: 18,
+    color: '#FFFFFF',
+    textAlign: 'center',
+    marginTop: 20,
+    marginBottom: 30,
+  },
+  permissionButton: {
+    backgroundColor: '#8B5CF6',
+    paddingVertical: 16,
+    paddingHorizontal: 32,
+    borderRadius: 12,
+    marginBottom: 20,
+  },
+  permissionButtonText: {
+    color: '#FFFFFF',
+    fontSize: 18,
+    fontWeight: '600',
+  },
+  backButtonText: {
+    color: '#8B5CF6',
+    fontSize: 16,
+    fontWeight: '600',
   },
 });

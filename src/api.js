@@ -8,7 +8,8 @@ const getApiBaseUrl = () => {
     // Development mode
     if (Platform.OS === 'android') {
       // Android emulator uses special IP - update this to match your computer's IP address
-      return 'http://192.168.101.205:5000/api';
+      // For physical device on same network, use your computer's IP
+      return 'http://192.168.25.205:5000/api';
     } else if (Platform.OS === 'ios') {
       // iOS simulator can use localhost
       return 'http://localhost:5000/api';

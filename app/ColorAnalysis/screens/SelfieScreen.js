@@ -74,14 +74,23 @@ export default function SelfieScreen() {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle="dark-content" />
+      {/* Soft Grid Pattern */}
+      <View style={styles.gridOverlay} pointerEvents="none">
+        {Array.from({ length: Math.ceil(height / 40) }).map((_, i) => (
+          <View key={`h-${i}`} style={[styles.gridLine, styles.gridLineHorizontal, { top: i * 40 }]} />
+        ))}
+        {Array.from({ length: Math.ceil(width / 40) }).map((_, i) => (
+          <View key={`v-${i}`} style={[styles.gridLine, styles.gridLineVertical, { left: i * 40 }]} />
+        ))}
+      </View>
       <SafeAreaView style={styles.safeArea}>
         {/* Back Button */}
         <TouchableOpacity
           style={styles.backButton}
           onPress={() => router.back()}
         >
-          <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={24} color="#2C2C2C" />
         </TouchableOpacity>
 
         {/* Main Content */}
@@ -131,7 +140,7 @@ export default function SelfieScreen() {
 
           {/* Privacy Statement */}
           <View style={styles.privacyContainer}>
-            <Ionicons name="lock-closed" size={14} color="#FFFFFF" style={styles.lockIcon} />
+            <Ionicons name="lock-closed" size={14} color="#666666" style={styles.lockIcon} />
             <Text style={styles.privacyText}>
               Your selfie is processed securely, used only for analysis, and never stored or shared.
             </Text>
@@ -145,7 +154,7 @@ export default function SelfieScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#000000',
+    backgroundColor: '#FFF8E7',
   },
   safeArea: {
     flex: 1,
@@ -156,6 +165,8 @@ const styles = StyleSheet.create({
     left: 20,
     zIndex: 10,
     padding: 8,
+    backgroundColor: 'rgba(255, 255, 255, 0.7)',
+    borderRadius: 20,
   },
   content: {
     flex: 1,
@@ -164,11 +175,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 80,
     paddingBottom: 40,
+    zIndex: 2,
+    position: 'relative',
   },
   title: {
     fontSize: 24,
     fontWeight: '600',
-    color: '#FFFFFF',
+    color: '#2C2C2C',
     textAlign: 'center',
     marginBottom: 40,
     lineHeight: 32,
@@ -180,10 +193,17 @@ const styles = StyleSheet.create({
   },
   imagePlaceholder: {
     flex: 1,
-    backgroundColor: '#2A2A2A',
+    backgroundColor: '#FFFFFF',
     borderRadius: 20,
     overflow: 'hidden',
     position: 'relative',
+    borderWidth: 2,
+    borderColor: 'rgba(184, 144, 24, 0.3)',
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 15,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 5,
   },
   selfieImage: {
     width: '100%',
@@ -200,7 +220,7 @@ const styles = StyleSheet.create({
   },
   instruction: {
     fontSize: 16,
-    color: '#FFFFFF',
+    color: '#2C2C2C',
     textAlign: 'center',
   },
   takeSelfieButton: {
@@ -213,6 +233,11 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     width: width * 0.85,
     marginBottom: 20,
+    shadowColor: '#8B5CF6',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
   cameraIcon: {
     marginRight: 8,
@@ -228,16 +253,40 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingHorizontal: 20,
     marginTop: 20,
+    backgroundColor: 'rgba(255, 255, 255, 0.6)',
+    borderRadius: 12,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(184, 144, 24, 0.2)',
   },
   lockIcon: {
     marginRight: 6,
   },
   privacyText: {
-    color: '#FFFFFF',
+    color: '#666666',
     fontSize: 12,
     textAlign: 'center',
-    opacity: 0.7,
     flex: 1,
+  },
+  gridOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
+  },
+  gridLine: {
+    position: 'absolute',
+    backgroundColor: 'rgba(184, 144, 24, 0.08)',
+  },
+  gridLineHorizontal: {
+    width: '100%',
+    height: 1,
+  },
+  gridLineVertical: {
+    height: '100%',
+    width: 1,
   },
 });
 
